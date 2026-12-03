@@ -183,6 +183,18 @@ def _i(x, d=0):
         return d
 
 
+def _undl_exch():
+    """\u6807\u7684\u6240\u5c5e\u5e02\u573a -> \u671f\u6743\u4ee3\u7801\u540e\u7f00\uff08SHO/SZO\uff09
+
+    \u4e0d\u80fd\u7528\u4ee3\u7801\u9996\u4f4d\u731c\uff1a\u6df1/\u6caa\u671f\u6743\u7684\u8ba4\u8d2d\u3001\u8ba4\u6cbd\u7f16\u53f7\u6bb5\u4e0d\u540c\uff0c\u731c\u9519\u4f1a\u8ba9
+    get_option_detail_data \u62ff\u4e0d\u5230\u5408\u7ea6 -> \u94fe\u4e3a\u7a7a -> \u6c38\u4e0d\u5f00\u4ed3\u3002
+    """
+    u = str(UNDL or '').upper()
+    if u.endswith('.SZ') or u.endswith('.SZO'):
+        return 'SZO'
+    return 'SHO'
+
+
 def _norm_code(code, exch=''):
     """\u671f\u6743\u4ee3\u7801\u8865\u9f50\u5e02\u573a\u540e\u7f00\uff1a10012448 -> 10012448.SHO\uff08\u6caa\uff09/ .SZO\uff08\u6df1\uff09"""
     c = str(code or '').strip()
@@ -194,7 +206,7 @@ def _norm_code(code, exch=''):
         return c
     e = str(exch or '').strip().upper()
     if not e:
-        e = 'SZO' if c.startswith('9') else 'SHO'
+        e = _undl_exch() if c[:1] != '9' else 'SZO'
     return c + '.' + e
 
 
@@ -487,9 +499,10 @@ def _chain(C, month):
         S.chain_cache[key] = empty
         return empty
     out = {'C': [], 'P': []}
+    exch = _undl_exch()
     for side, lst in (('P', sp), ('C', sc)):
         for code in list(lst):
-            code = _norm_code(str(code))
+            code = _norm_code(str(code), exch)
             d = _safe('DETAIL', C.get_option_detail_data, code)
             if not isinstance(d, dict):
                 continue

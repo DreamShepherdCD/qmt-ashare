@@ -183,6 +183,18 @@ def _i(x, d=0):
         return d
 
 
+def _undl_exch():
+    """标的所属市场 -> 期权代码后缀（SHO/SZO）
+
+    不能用代码首位猜：深/沪期权的认购、认沽编号段不同，猜错会让
+    get_option_detail_data 拿不到合约 -> 链为空 -> 永不开仓。
+    """
+    u = str(UNDL or '').upper()
+    if u.endswith('.SZ') or u.endswith('.SZO'):
+        return 'SZO'
+    return 'SHO'
+
+
 def _norm_code(code, exch=''):
     """期权代码补齐市场后缀：10012448 -> 10012448.SHO（沪）/ .SZO（深）"""
     c = str(code or '').strip()
@@ -194,7 +206,7 @@ def _norm_code(code, exch=''):
         return c
     e = str(exch or '').strip().upper()
     if not e:
-        e = 'SZO' if c.startswith('9') else 'SHO'
+        e = _undl_exch() if c[:1] != '9' else 'SZO'
     return c + '.' + e
 
 
@@ -487,9 +499,10 @@ def _chain(C, month):
         S.chain_cache[key] = empty
         return empty
     out = {'C': [], 'P': []}
+    exch = _undl_exch()
     for side, lst in (('P', sp), ('C', sc)):
         for code in list(lst):
-            code = _norm_code(str(code))
+            code = _norm_code(str(code), exch)
             d = _safe('DETAIL', C.get_option_detail_data, code)
             if not isinstance(d, dict):
                 continue
