@@ -1,2 +1,4 @@
 __pycache__/
 *.pyc
+qmt_export/
+qmt_cp588_*.log

@@ -55,14 +55,14 @@ BUILD \u53d8\u66f4\u5386\u53f2
                     \u6863\u4f4d\u8f6e\u8f6c + 35% \u6b62\u76c8 + Put \u6c38\u4e0d\u5e73 + \u81ea\u5efa\u8d26\u672c/\u5230\u671f\u7ed3\u6e05\uff09
 """
 
-BUILD = '20261203-1800'
+BUILD = '20261203-1835'
 VERSION_LABEL = 'cp588000_v1'
 STRAT_TAG = 'CP588'
 
 # ====================== 0. \u8fd0\u884c\u5f00\u5173 ======================
 BT_ONLY = 0            # 1 = \u53ea\u5728\u56de\u6d4b\u5f62\u6001\u8fd0\u884c\uff08\u5b9e\u76d8/\u6a21\u62df\u4fe1\u53f7\u5168\u90e8\u8df3\u8fc7\uff09
 LIVE_CONFIRM = 0       # \u5b9e\u76d8\u7b2c\u4e8c\u9053\u9501\uff1a1 \u624d\u771f\u4e0b\u5355\uff1b0 = \u53ea\u8bb0\u610f\u56fe\uff08\u56de\u6d4b\u4e0d\u53d7\u5f71\u54cd\uff09
-LOG_DIR = ''           # '' = \u81ea\u52a8\u6311\u76ee\u5f55\uff1b\u56de\u6d4b\u65e5\u5fd7\u843d\u552f\u4e00\u6587\u4ef6\u540d\uff08\u6c99\u7bb1\u53ea\u653e\u884c\u65b0\u5efa\uff09
+LOG_DIR = ''           # '' = \u81ea\u52a8\u6311\u53ef\u5199\u76ee\u5f55\uff08USERPROFILE/TEMP/TMP\qmt_export\uff09\uff1b\u56de\u6d4b\u65e5\u5fd7\u843d\u552f\u4e00\u6587\u4ef6\u540d
 LOG_LEVEL = 1          # 2=\u5185\u5bb9\u53d8\u5316\u5c31\u6253 / 1=\u6bcf key \u6bcf\u5929 1 \u884c / 0=\u53ea\u8ba1\u6570
 PASSORDER_QUICK = 2
 
@@ -116,6 +116,7 @@ class _S(object):
 S = _S()
 S.blocked = 0
 S.logf = None
+S.logpath = ''
 S.acct = ''
 S.acct_type = ACCOUNT_TYPE
 S.day = 0
@@ -277,24 +278,34 @@ def _ym_add(ym, k):
 
 # ====================== 4. \u65e5\u5fd7 ======================
 def _open_log():
-    """\u56de\u6d4b\u65e5\u5fd7\u843d\u552f\u4e00\u6587\u4ef6\u540d\uff08QMT \u6c99\u7bb1\u53ea\u653e\u884c\u65b0\u5efa\uff0c\u8986\u76d6\u5df2\u5b58\u5728\u6587\u4ef6\u4f1a\u88ab\u62d2\uff09"""
+    """\u56de\u6d4b\u65e5\u5fd7\u843d\u552f\u4e00\u6587\u4ef6\u540d\uff08QMT \u6c99\u7bb1\u53ea\u653e\u884c\u65b0\u5efa\uff0c\u8986\u76d6\u5df2\u5b58\u5728\u6587\u4ef6\u4f1a\u88ab\u62d2\uff09
+
+    LOG_DIR \u975e\u7a7a -> \u4f18\u5148\u7528\u5b83\uff1b\u4e3a\u7a7a -> \u81ea\u52a8\u6311\u53ef\u5199\u76ee\u5f55
+    \uff08USERPROFILE / TEMP / TMP \u4e0b\u7684 qmt_export\uff0c\u6700\u540e\u515c\u5e95 C:\\Windows\\Temp\\qmt_export\uff09
+    \u6ce8\uff1a\u65e9\u671f\u7248\u672c LOG_DIR='' \u88ab\u5f53\u6210\u201c\u5173\u95ed\u843d\u76d8\u201d\uff0c\u5bfc\u81f4\u5168\u7a0b\u53ea\u6709\u7a97\u53e3\u8f93\u51fa\u3001\u627e\u4e0d\u5230\u6587\u4ef6\u3002
+    """
     import os
     import time
-    if not LOG_DIR:
-        return None
     stamp = time.strftime('%Y%m%d_%H%M%S')
     tag = BUILD.replace('-', '')
-    bases = [LOG_DIR]
+    bases = []
+    if LOG_DIR:
+        bases.append(LOG_DIR)
     for k in ('USERPROFILE', 'TEMP', 'TMP'):
         v = os.environ.get(k, '')
         if v:
-            bases.append(os.path.join(v, 'qmt_export'))
-    bases.append('C:\\Windows\\Temp\\qmt_export')
+            d = os.path.join(v, 'qmt_export')
+            if d not in bases:
+                bases.append(d)
+    tail = 'C:\\Windows\\Temp\\qmt_export'
+    if tail not in bases:
+        bases.append(tail)
+    bad = []
     for d in bases:
         try:
             os.makedirs(d, exist_ok=True)
-        except BaseException:
-            pass
+        except BaseException as e:
+            bad.append('%s (mkdir %s)' % (d, type(e).__name__))
         for i in range(1, 30):
             name = 'qmt_cp588_%s_%s%s.log' % (tag, stamp, '' if i == 1 else '_%d' % i)
             p = os.path.join(d, name)
@@ -306,13 +317,23 @@ def _open_log():
             for enc in ('utf-8-sig', 'gbk', None):
                 try:
                     f = open(p, 'w', encoding=enc) if enc else open(p, 'w')
+                except BaseException as e:
+                    bad.append('%s (%s)' % (p, type(e).__name__))
+                    continue
+                try:
                     f.write('===== CP588000 \u590d\u523b\u56de\u6d4b\u65e5\u5fd7 %s BUILD=%s =====\n' % (_ymd_now(), BUILD))
                     f.flush()
-                    print('[%s][LOG] \u65e5\u5fd7\u843d\u76d8 -> %s' % (STRAT_TAG, p))
-                    return f
-                except BaseException:
-                    pass
-    print('[%s][LOG] \u6240\u6709\u5019\u9009\u76ee\u5f55\u90fd\u5199\u4e0d\u4e86 \u2192 \u4ec5\u8f93\u51fa\u5230\u7a97\u53e3' % STRAT_TAG)
+                except BaseException as e:
+                    bad.append('%s (write %s)' % (p, type(e).__name__))
+                    continue
+                S.logpath = p
+                print('[%s][LOG] \u65e5\u5fd7\u843d\u76d8 -> %s' % (STRAT_TAG, p))
+                for b in bad[:6]:
+                    print('[%s][LOG]   \u8df3\u8fc7 %s' % (STRAT_TAG, b))
+                return f
+    print('[%s][LOG] \u6240\u6709\u5019\u9009\u76ee\u5f55\u90fd\u5199\u4e0d\u4e86 -> \u672c\u8f6e\u56de\u6d4b\u53ea\u6709\u7a97\u53e3\u8f93\u51fa' % STRAT_TAG)
+    for b in bad[:12]:
+        print('[%s][LOG]   %s' % (STRAT_TAG, b))
     return None
 
 
@@ -343,8 +364,14 @@ def _log(tag, msg, key=None, force=False):
         try:
             S.logf.write('[%08d%04d][%s] %s\n' % (_BT['ymd'], _BT['hm'], tag, msg))
             S.logf.flush()
-        except BaseException:
-            pass
+        except BaseException as e:
+            # \u5199\u76d8\u5931\u8d25\u4e0d\u80fd\u9759\u9ed8\uff1a\u7f6e\u7a7a\u5e76\u558a\u4e00\u6b21\uff0c\u4e4b\u540e\u53ea\u8d70\u7a97\u53e3
+            S.logf = None
+            try:
+                print('[%s][LOG] \u5199\u76d8\u5931\u8d25(%s) -> \u4e4b\u540e\u53ea\u8f93\u51fa\u5230\u7a97\u53e3' % (
+                    STRAT_TAG, type(e).__name__))
+            except BaseException:
+                pass
 
 
 # ====================== 5. \u6570\u636e\u5c42 ======================
@@ -1137,6 +1164,10 @@ def _final_summary(C):
         st['premium_paid'], st['fee'], st['spread']), force=True)
     _log('SUM', '\u62e6\u622a\uff1a\u8d44\u91d1 %d / \u4e0a\u9650 %d / \u65e0\u94fe %d / \u4e0b\u5355\u5931\u8d25 %d' % (
         st['cash_block'], st['cap_block'], st['no_chain'], st['fail']), force=True)
+    if S.logpath:
+        _log('SUM', '\u65e5\u5fd7\u6587\u4ef6 -> %s' % S.logpath, force=True)
+    else:
+        _log('SUM', '\u65e5\u5fd7\u672a\u843d\u76d8\uff1a\u672c\u8f6e\u53ea\u6709\u7a97\u53e3\u8f93\u51fa', force=True)
     _log('SUM', '=' * 64, force=True)
 
 

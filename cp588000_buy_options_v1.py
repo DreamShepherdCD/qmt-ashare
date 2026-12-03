@@ -55,14 +55,14 @@ BUILD 变更历史
                     档位轮转 + 35% 止盈 + Put 永不平 + 自建账本/到期结清）
 """
 
-BUILD = '20261203-1800'
+BUILD = '20261203-1835'
 VERSION_LABEL = 'cp588000_v1'
 STRAT_TAG = 'CP588'
 
 # ====================== 0. 运行开关 ======================
 BT_ONLY = 0            # 1 = 只在回测形态运行（实盘/模拟信号全部跳过）
 LIVE_CONFIRM = 0       # 实盘第二道锁：1 才真下单；0 = 只记意图（回测不受影响）
-LOG_DIR = ''           # '' = 自动挑目录；回测日志落唯一文件名（沙箱只放行新建）
+LOG_DIR = ''           # '' = 自动挑可写目录（USERPROFILE/TEMP/TMP\qmt_export）；回测日志落唯一文件名
 LOG_LEVEL = 1          # 2=内容变化就打 / 1=每 key 每天 1 行 / 0=只计数
 PASSORDER_QUICK = 2
 
@@ -116,6 +116,7 @@ class _S(object):
 S = _S()
 S.blocked = 0
 S.logf = None
+S.logpath = ''
 S.acct = ''
 S.acct_type = ACCOUNT_TYPE
 S.day = 0
@@ -277,24 +278,34 @@ def _ym_add(ym, k):
 
 # ====================== 4. 日志 ======================
 def _open_log():
-    """回测日志落唯一文件名（QMT 沙箱只放行新建，覆盖已存在文件会被拒）"""
+    """回测日志落唯一文件名（QMT 沙箱只放行新建，覆盖已存在文件会被拒）
+
+    LOG_DIR 非空 -> 优先用它；为空 -> 自动挑可写目录
+    （USERPROFILE / TEMP / TMP 下的 qmt_export，最后兜底 C:\\Windows\\Temp\\qmt_export）
+    注：早期版本 LOG_DIR='' 被当成“关闭落盘”，导致全程只有窗口输出、找不到文件。
+    """
     import os
     import time
-    if not LOG_DIR:
-        return None
     stamp = time.strftime('%Y%m%d_%H%M%S')
     tag = BUILD.replace('-', '')
-    bases = [LOG_DIR]
+    bases = []
+    if LOG_DIR:
+        bases.append(LOG_DIR)
     for k in ('USERPROFILE', 'TEMP', 'TMP'):
         v = os.environ.get(k, '')
         if v:
-            bases.append(os.path.join(v, 'qmt_export'))
-    bases.append('C:\\Windows\\Temp\\qmt_export')
+            d = os.path.join(v, 'qmt_export')
+            if d not in bases:
+                bases.append(d)
+    tail = 'C:\\Windows\\Temp\\qmt_export'
+    if tail not in bases:
+        bases.append(tail)
+    bad = []
     for d in bases:
         try:
             os.makedirs(d, exist_ok=True)
-        except BaseException:
-            pass
+        except BaseException as e:
+            bad.append('%s (mkdir %s)' % (d, type(e).__name__))
         for i in range(1, 30):
             name = 'qmt_cp588_%s_%s%s.log' % (tag, stamp, '' if i == 1 else '_%d' % i)
             p = os.path.join(d, name)
@@ -306,13 +317,23 @@ def _open_log():
             for enc in ('utf-8-sig', 'gbk', None):
                 try:
                     f = open(p, 'w', encoding=enc) if enc else open(p, 'w')
+                except BaseException as e:
+                    bad.append('%s (%s)' % (p, type(e).__name__))
+                    continue
+                try:
                     f.write('===== CP588000 复刻回测日志 %s BUILD=%s =====\n' % (_ymd_now(), BUILD))
                     f.flush()
-                    print('[%s][LOG] 日志落盘 -> %s' % (STRAT_TAG, p))
-                    return f
-                except BaseException:
-                    pass
-    print('[%s][LOG] 所有候选目录都写不了 → 仅输出到窗口' % STRAT_TAG)
+                except BaseException as e:
+                    bad.append('%s (write %s)' % (p, type(e).__name__))
+                    continue
+                S.logpath = p
+                print('[%s][LOG] 日志落盘 -> %s' % (STRAT_TAG, p))
+                for b in bad[:6]:
+                    print('[%s][LOG]   跳过 %s' % (STRAT_TAG, b))
+                return f
+    print('[%s][LOG] 所有候选目录都写不了 -> 本轮回测只有窗口输出' % STRAT_TAG)
+    for b in bad[:12]:
+        print('[%s][LOG]   %s' % (STRAT_TAG, b))
     return None
 
 
@@ -343,8 +364,14 @@ def _log(tag, msg, key=None, force=False):
         try:
             S.logf.write('[%08d%04d][%s] %s\n' % (_BT['ymd'], _BT['hm'], tag, msg))
             S.logf.flush()
-        except BaseException:
-            pass
+        except BaseException as e:
+            # 写盘失败不能静默：置空并喊一次，之后只走窗口
+            S.logf = None
+            try:
+                print('[%s][LOG] 写盘失败(%s) -> 之后只输出到窗口' % (
+                    STRAT_TAG, type(e).__name__))
+            except BaseException:
+                pass
 
 
 # ====================== 5. 数据层 ======================
@@ -1137,6 +1164,10 @@ def _final_summary(C):
         st['premium_paid'], st['fee'], st['spread']), force=True)
     _log('SUM', '拦截：资金 %d / 上限 %d / 无链 %d / 下单失败 %d' % (
         st['cash_block'], st['cap_block'], st['no_chain'], st['fail']), force=True)
+    if S.logpath:
+        _log('SUM', '日志文件 -> %s' % S.logpath, force=True)
+    else:
+        _log('SUM', '日志未落盘：本轮只有窗口输出', force=True)
     _log('SUM', '=' * 64, force=True)
 
 
