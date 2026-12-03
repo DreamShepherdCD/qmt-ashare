@@ -74,8 +74,12 @@ def t_units():
     ok(abs(p3['k'] - (1.30 + 0.15)) < 1e-9, '虚3 = ATM + 3 档')
     m3 = M._pick_strike(rows, spot, -3)
     ok(abs(m3['k'] - (1.30 - 0.15)) < 1e-9, '实3 = ATM - 3 档')
-    ok(M.CALL_CYCLE == (3, 2, 1, 0, -1, -2, -3, 3, 2, 1),
-       'call 轮转序列 = 虚3虚2虚1/ATM/实1实2实3/虚3虚2虚1')
+    ok(M.CALL_CYCLE == tuple(o for o in M._CALL_CYCLE_ALL if o >= 1),
+       'call 轮转序列 = 原序列过滤后只留虚值档（虚3虚2虚1）')
+    ok(all(o >= 1 for o in M.CALL_CYCLE),
+       'MIN_CALL_OTM=1：CALL_CYCLE 不含 ATM(0)/实1~实3')
+    ok(M.CALL_CYCLE and 3 in M.CALL_CYCLE and 1 in M.CALL_CYCLE,
+       '过滤后仍保留虚3/虚1，不会只剩单一档位')
 
     e = M._Ema(5)
     e.seed([1.0, 1.0, 1.0])
