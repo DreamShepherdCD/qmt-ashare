@@ -321,6 +321,23 @@ def t_backtest():
     ok(st['fail'] == 0, '无下单失败（%d）' % st['fail'])
     ok(abs(mock.cash - (mock.capital + st['realized'])) < 1e6, '虚拟资金与自建账本同量级')
     ok(M._BT['closed'] == 1, '走完区间触发终局摘要')
+    # ---- v1_2 可观测性：区间取实际首末 bar、成本含开仓侧摩擦 ----
+    ok(st['first_bar'] > 0 and st['last_bar'] >= st['first_bar'],
+       '终局区间取实际首末 bar（%d~%d）' % (st['first_bar'], st['last_bar']))
+    ok(st['first_bar'] != M.BT_START * 10000,
+       '区间不再打 BT_START 常量（%s）' % M._bar_str(st['first_bar']))
+    ok(M._bar_str(202612031030) == '2026-12-03 10:30' and M._bar_str(0) == '-',
+       '_bar_str 格式化')
+    _lots = st['call_lots'] + st['put_lots']
+    ok(abs(st['spread_open'] - M.SPREAD_TICK_YUAN * _lots) < 1e-6,
+       '开仓价差已入账（%.1f元 / %d手）' % (st['spread_open'], _lots))
+    ok(abs(st['fee_open'] - M.FEE_OPEN * _lots) < 1e-6,
+       '开仓手续费按 FEE_OPEN=%.2f 入账（%.1f元）' % (M.FEE_OPEN, st['fee_open']))
+    ok(abs(st['spread'] - (st['spread_open'] + st['spread_close'])) < 1e-6 and
+       abs(st['fee'] - (st['fee_open'] + st['fee_close'] + st['fee_expire'])) < 1e-6,
+       '成本合计 = 开仓 + 平仓 + 到期（口径不分叉）')
+    ok(st['spread'] > st['spread_close'], 'v1_1 漏计的开仓价差已补上（%.1f > %.1f）' % (
+        st['spread'], st['spread_close']))
 
 
 def t_expiry():
