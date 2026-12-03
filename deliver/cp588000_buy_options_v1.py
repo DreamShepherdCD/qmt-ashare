@@ -773,12 +773,12 @@ def _can_trade():
     return _i(_g('LIVE_CONFIRM', LIVE_CONFIRM)) == 1
 
 
-def _tdetail(C, kind):
+def _tdetail(C, kind, acct_type=None):
     fn = globals().get('get_trade_detail_data')
     if fn is None:
         return []
     try:
-        return fn(S.acct, S.acct_type, kind) or []
+        return fn(S.acct, acct_type or S.acct_type, kind) or []
     except BaseException:
         return []
 
@@ -795,14 +795,19 @@ def _pos_qty(C, code):
 
 
 def _avail(C):
+    """\u53ef\u7528\u8d44\u91d1\uff1a\u4e0d\u540c\u5238\u5546\u8d44\u91d1\u5728\u4e0d\u540c\u8d26\u53f7\u7c7b\u578b\u4e0b\uff0c\u4e24\u79cd\u90fd\u8bd5\uff0c\u53d6\u8f83\u5927\u8005"""
+    best = 0.0
     for t in (S.acct_type, 'STOCK'):
-        lst = _tdetail(C, 'account')
-        if lst:
-            try:
-                return _f(_gv(list(lst)[0], 'm_dAvailable', 0))
-            except BaseException:
-                pass
-    return 0.0
+        lst = _tdetail(C, 'account', t)
+        if not lst:
+            continue
+        try:
+            v = _f(_gv(list(lst)[0], 'm_dAvailable', 0))
+        except BaseException:
+            v = 0.0
+        if v > best:
+            best = v
+    return best
 
 
 def _passorder(op, code, qty, px, remark, C):

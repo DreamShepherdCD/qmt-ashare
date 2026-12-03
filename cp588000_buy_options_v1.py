@@ -773,12 +773,12 @@ def _can_trade():
     return _i(_g('LIVE_CONFIRM', LIVE_CONFIRM)) == 1
 
 
-def _tdetail(C, kind):
+def _tdetail(C, kind, acct_type=None):
     fn = globals().get('get_trade_detail_data')
     if fn is None:
         return []
     try:
-        return fn(S.acct, S.acct_type, kind) or []
+        return fn(S.acct, acct_type or S.acct_type, kind) or []
     except BaseException:
         return []
 
@@ -795,14 +795,19 @@ def _pos_qty(C, code):
 
 
 def _avail(C):
+    """可用资金：不同券商资金在不同账号类型下，两种都试，取较大者"""
+    best = 0.0
     for t in (S.acct_type, 'STOCK'):
-        lst = _tdetail(C, 'account')
-        if lst:
-            try:
-                return _f(_gv(list(lst)[0], 'm_dAvailable', 0))
-            except BaseException:
-                pass
-    return 0.0
+        lst = _tdetail(C, 'account', t)
+        if not lst:
+            continue
+        try:
+            v = _f(_gv(list(lst)[0], 'm_dAvailable', 0))
+        except BaseException:
+            v = 0.0
+        if v > best:
+            best = v
+    return best
 
 
 def _passorder(op, code, qty, px, remark, C):
