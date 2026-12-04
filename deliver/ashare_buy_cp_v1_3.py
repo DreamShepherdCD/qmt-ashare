@@ -38,6 +38,18 @@ v1_3 = 到期结清口径批次（相对 v1_2 只改 EXPIRE_SETTLE_MODE 默认值）：
   * 动因：v1_1/v1_2 在全周期回测里，ITM 合约会按到期日早盘价结算，
     跨 202606 / 202609 两个季月到期点时系统性偏离真实赔付。
   * 其余一切不变（信号、选档、止盈、额度、观测层 O1-O4 全同 v1_2）。
+
+回测区间（2026-12-04 定，方案 A = 保 DTE≈90 口径不动，只挪起点）：
+  * BT_START = 20260810：202612 季月在当天的 DTE 恰为 135（MAX_ENTRY_DTE
+    上界），即该季月第一次进入 [45,135] 窗口的交易日。4-8 月不评估的理由
+    是口径而非数据缺失：4 月落在 DTE≈62 的季月是 202606，其合约已到期、
+    QMT 本地取不到 1m；202612 虽从 20260423 就在，4 月 DTE=244 超窗口，
+    且 _months_ahead(7) 只看当月+6 个月、4 月时根本不枚举 202612。
+  * BT_END = 20261204：与本地数据末日对齐，保证 is_last_bar() 能触发终局
+    [SUM] 摘要（写 20261231 而数据只到 1204 时，摘要可能不打印）。
+  * 覆盖：202612（08-10 起，DTE 135->45）-> 202703（11-09 起，DTE 135）。
+    本区间内没有任何合约到期，因此 EXPIRE_SETTLE_MODE 0/1 在本轮不产生
+    差异，要看该口径的差异必须跨季月到期点（含 202606/202609/202612）。
   * 可回退：把 EXPIRE_SETTLE_MODE 改回 0 即等价于 v1_2 行为。
 
 v1_2 = 纯可观测性批次（相对 v1_1 零决策影响，读数必须逐位一致）：
@@ -57,7 +69,7 @@ v1_2 = 纯可观测性批次（相对 v1_1 零决策影响，读数必须逐位一致）：
   * 建议先跑最近 1 个月验证机制，再放开全区间（双标的 x 全区间较慢）。
 """
 
-BUILD = '20261204-1407'
+BUILD = '20261204-1426'
 VERSION_LABEL = 'buy_cp_v1_3'
 STRAT_TAG = 'TDBUY'
 
@@ -112,8 +124,8 @@ FEE_CLOSE = 1.70           # 元/张（买方平仓；实测 1.70）
 SPREAD_TICK_YUAN = 1.0     # 元/张，单边近似（1 个 tick）
 UNIT = 10000               # 每张份数（真实值从 OptUnit 读）
 
-BT_START = 20260105        # 评估区间起点（区间外只推进 EMA，不交易）
-BT_END = 20261231          # 评估区间终点（超出数据末日也安全，靠 is_last_bar 收尾）
+BT_START = 20260810        # 评估区间起点（202612 首次进 DTE<=135 窗口；区间外只推进 EMA）
+BT_END = 20261204          # 评估区间终点（= 本地数据末日，保证 is_last_bar 触发终局摘要）
 BT_EOD_HM = 1459           # 日终时刻（HHMM）
 
 BARS_FETCH = 600           # 每根 bar 拉取的 1m 根数（覆盖 2 个交易日的 8m 桶）
@@ -1256,7 +1268,7 @@ def _open_call(C, undl, period, spot):
         S.st['no_chain'] += 1
         lg['no_chain'] += 1
         _log('CHAIN', '%s 无可用季度合约（季月/DTE 窗口内无链）' % undl,
-             key='NM' + undl + str(_ymd_now()), force=True)
+             key='NM' + undl + str(_ymd_now()), force=False)
         return 0
     rows = _strikes(C, undl, month, 'C')
     if not rows:
@@ -1333,7 +1345,7 @@ def _open_put(C, undl, period, spot):
         S.st['no_chain'] += 1
         lg['no_chain'] += 1
         _log('CHAIN', '%s 无可用季度合约（季月/DTE 窗口内无链）' % undl,
-             key='NM' + undl + str(_ymd_now()), force=True)
+             key='NM' + undl + str(_ymd_now()), force=False)
         return 0
     rows = _strikes(C, undl, month, 'P')
     if not rows:
