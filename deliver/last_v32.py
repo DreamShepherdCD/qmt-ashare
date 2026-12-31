@@ -18,30 +18,34 @@
         远仓 10%：同法；链条到头就夹到端点
   P5  止盈：近仓 +20% / 远仓 +400%（1m 收盘价判定，命中即平 1 张）
   P6  额度：四个桶各自独立 100 张（near_call / near_put / far_call / far_put）
-  P7  到期：到期日 15:00 按 ETF 收盘价内在价值结清（202612 → 2026-12-23）
+  P7  到期：到期日 15:00 按 ETF 收盘价内在价值结清（202703 → 2027-03-24，本区间不到期）
   P8  资金：初始 50 万；买开手续费 0、卖出 2 元/张；乘数 10000；不设止损
-  P9  到期月：MONTH_MODE='fixed' → FIXED_MONTH（默认 202612，与云端基线一致）
-  P9b 已到期月份：get_option_list / get_option_detail_data 均返回空（2026-12-31 实测），
-      改由 STATIC_CHAINS 静态合约表提供链（code/strike/expire），K 线直传带后缀 code 仍可读
-              或 'auto'（季月里 DTE 最接近 TARGET_DTE 的那个）
+  P9  到期月：MONTH_MODE='fixed' → FIXED_MONTH = '202703'（在售月，1m 自 2026-07-23 起）
+      * 202612 已到期：get_option_list / get_option_detail_data 均返回空（2026-12-31 实测），
+        且 passorder 被 QMT 撮合层跳过 -> 改用仍在售的 202703
+      * 回测请用 fixed：MONTH_MODE='auto' 跟回测时钟走（_ymd_now），会按日切月、
+        且候选多为已到期月份（202609 / 202612），拿不到固定的 202703
+      * fixed 模式不做 DTE 窗口过滤（MIN/MAX_ENTRY_DTE 只在 auto 选月时生效）；
+        202703 在 2026-07-23~12-23 的 DTE 为 244 -> 91，本区间内不会到期结清
+  P9b 已到期月份兜底：STATIC_CHAINS 静态合约表（code/strike/expire，仅 159915 202612），
+      仅 get_option_list 为空时回落；K 线直传带后缀 code 仍可读（passorder 仍不可用）
 
 QMT 跑法:
   * 「模型研究」新建 Python 策略 → 粘贴 deliver/last_v32.py（GBK）→ 主图
-    159915.SZ、周期 1m → 右侧「回测参数」时间范围 = 2026-05-01 ~ 2026-12-23
+    159915.SZ、周期 1m → 右侧「回测参数」时间范围 = 2026-07-23 ~ 2026-12-23
     （代码里 BT_START / BT_END 也要一致；BT_END 不许超过本地 1m 数据末日）
   * 每次运行写一个日志 last_v32_<BUILD>_<时间>.log（目录可用 LOG_DIR 改）
   * 本脚本只做回测验证；实盘受 LIVE_CONFIRM 二道锁（默认 0 = 不下单）
 
-撮合（SELF_MATCH，2026-12-31 拍板方案 B = 脚本内自撮合）：
-  * 已到期合约（202612）QMT 取不到「合约乘数和最小变动价位」-> passorder 被
-    QMT 撮合层跳过（日志 `SZO900074xx获取合约乘数和最小变动价位失败,跳过`），
-    券商撮合不可用。回测改由脚本自己成交：不调 passorder，按当前 1m 收盘价
-    （= 策略取价 px，与云端基线同口径）直接记账（现金/持仓/额度全在脚本内）。
+撮合（SELF_MATCH，2026-12-31 拍板方案 B = 脚本内自撮合；默认 1）：
+  * 202612 已到期时 QMT 取不到「合约乘数和最小变动价位」-> passorder 被撮合层跳过
+    （日志 `SZO900074xx获取合约乘数和最小变动价位失败,跳过`），券商撮合不可用；
+    改用在售月 202703 后 passorder 恢复可用，可把 SELF_MATCH 置 0 做两口径对照。
   * 只在回测（_BT['on']）生效；实盘路径不变（仍走 passorder + LIVE_CONFIRM）。
 """
 
 # ====================== 0. 运行开关 ======================
-BUILD = '20261231-1700'
+BUILD = '20261231-2035'
 VERSION_LABEL = 'last_v32'
 STRAT_TAG = 'LV32'
 
@@ -84,14 +88,14 @@ FEE_CLOSE = 2.0
 UNIT = 10000
 
 MONTH_MODE = 'fixed'   # 'fixed' | 'auto'
-FIXED_MONTH = '202612'
+FIXED_MONTH = '202703'  # 在售月（202612 已到期；1m 自 2026-07-23 起）
 TARGET_DTE = 90
 MIN_ENTRY_DTE = 30
 MAX_ENTRY_DTE = 135
 QUARTER_MONTHS = (3, 6, 9, 12)
 
-BT_START = 20260501
-BT_END = 20261223
+BT_START = 20260723   # = 202703 期权 1m 数据起点
+BT_END = 20261223     # = 本地 ETF 1m 数据末日
 BT_EOD_HM = 1500
 
 WARMUP_BARS = 20000    # 首次 handlebar 回放的历史 1m 根基数（给 TD/EMA 预热）

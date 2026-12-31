@@ -360,6 +360,12 @@ def test_static_chain():
     # 无静态表的月份仍 fail-closed 返回空链
     ch2 = m._chain(_C0(), '159915.SZ', '209912')
     eq(len(ch2['C']) + len(ch2['P']), 0, 'I unknown month still empty')
+    # K 默认配置：在售月 202703 + 回测区间对齐数据起点
+    ok(m.MONTH_MODE == 'fixed', 'K month mode fixed', m.MONTH_MODE)
+    ok(m.FIXED_MONTH == '202703', 'K fixed month in-sale', m.FIXED_MONTH)
+    eq(m.BT_START, 20260723, 'K bt start = 202703 1m start')
+    eq(m.BT_END, 20261223, 'K bt end = data end')
+    ok(m._month_now(_C0(), '159915.SZ') == '202703', 'K month_now fixed -> 202703')
 
 
 def test_self_match():
@@ -480,6 +486,9 @@ def test_e2e():
     tmp = tempfile.mkdtemp()
     fresh()
     m.LOG_DIR = tmp
+    # 本组用 202612 合成链，与默认 FIXED_MONTH（在售 202703）解耦
+    _old_fm = m.FIXED_MONTH
+    m.FIXED_MONTH = '202612'
     m._BT['on'] = False
     m._BT['ymd'] = 0
     m._BT['hm'] = 0
@@ -523,6 +532,7 @@ def test_e2e():
     m.handlebar(C)
     ok(m.S.st['tp_n'] > 0, 'H e2e tp triggered', m.S.st['tp_n'])
     print('E2E opened=%d sig_b=%d tp=%d' % (opened, m.S.st['sig_b'], m.S.st['tp_n']))
+    m.FIXED_MONTH = _old_fm
 
 
 if __name__ == '__main__':
