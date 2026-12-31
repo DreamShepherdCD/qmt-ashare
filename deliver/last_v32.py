@@ -30,6 +30,11 @@
   P9b 已到期月份兜底：STATIC_CHAINS 静态合约表（code/strike/expire，仅 159915 202612），
       仅 get_option_list 为空时回落；K 线直传带后缀 code 仍可读（passorder 仍不可用）
 
+时间范围口径（与 deliver/ashare_buy_cp_v1_4.py 对齐的两处，纯时间范围细节）:
+  * 区间外（< BT_START 或 > BT_END）提前 return：只推进 TD/EMA 状态，不计 bars、
+    不出日终、不开不平、不终局（v1_4 的「区间外只推进 EMA/信号」同款）
+  * BT_EOD_HM = 1459（v1_4 口径）：终局在 14:59 bar 触发，不等 15:00 收盘 bar
+
 QMT 跑法:
   * 「模型研究」新建 Python 策略 → 粘贴 deliver/last_v32.py（GBK）→ 主图
     159915.SZ、周期 1m → 右侧「回测参数」时间范围 = 2026-07-23 ~ 2026-12-31
@@ -45,7 +50,7 @@ QMT 跑法:
 """
 
 # ====================== 0. 运行开关 ======================
-BUILD = '20261231-2240'
+BUILD = '20261231-2300'
 VERSION_LABEL = 'last_v32'
 STRAT_TAG = 'LV32'
 
@@ -96,7 +101,7 @@ QUARTER_MONTHS = (3, 6, 9, 12)
 
 BT_START = 20260723   # = 202703 期权 1m 数据起点
 BT_END = 20261225     # = 回测面板结束日（与面板一致；本地数据末日 20261231）
-BT_EOD_HM = 1500
+BT_EOD_HM = 1459      # 1459 = v1_4 口径：终局在 14:59 bar 触发（不等 15:00 bar）
 
 WARMUP_BARS = 20000    # 首次 handlebar 回放的历史 1m 根基数（给 TD/EMA 预热）
 EXPIRE_SETTLE_MODE = 1
@@ -1214,6 +1219,31 @@ def init(C):
                  force=True)
 
 
+def _feed_symbols(C, emit):
+    """推进每个标的的 TD/EMA 状态（emit=False 只推状态、不出信号）
+
+    返回本轮新产生的 [(undl, period, 'B'|'S', t14), ...]
+    """
+    newsigs = []
+    for u in SYMBOLS:
+        try:
+            bar = _cur_bar(C, u)
+        except BaseException:
+            bar = None
+        if not bar:
+            continue
+        t = _t14(bar)
+        S.spot_u[u] = _f(bar['c'])
+        if t == S.last_t.get(u):
+            continue
+        S.last_t[u] = t
+        q = _feed_bar(u, t, _f(bar['o']), _f(bar['h']), _f(bar['l']),
+                      _f(bar['c']), emit=emit)
+        if q:
+            newsigs.extend([(u, p, kind, t) for (p, kind) in q])
+    return newsigs
+
+
 def handlebar(C):
     _check_period(C)
     is_bt = bool(_gv(C, 'do_back_test', False))
@@ -1237,13 +1267,6 @@ def handlebar(C):
             return
         S.live_key = lk
 
-    d = _ymd_now()
-    if S.day == 0:
-        S.day = d
-    elif d != S.day:
-        _day_summary(C, S.day)
-        S.day = d
-
     # 预热（每个标的第一次 handlebar 做一次）
     for u in SYMBOLS:
         try:
@@ -1252,45 +1275,29 @@ def handlebar(C):
             _log('ERR', '预热异常 %s: %s' % (type(e).__name__, str(e)[:120]),
                  force=True)
 
-    inr = _bt_in_range() if is_bt else True
     if is_bt:
+        if not _bt_in_range():
+            # 区间外（< BT_START 或 > BT_END）：只推进 TD/EMA 状态，不交易
+            # ——v1_4 同款：不计 bars、不出日终、不开不平、不终局，直接 return
+            _feed_symbols(C, emit=False)
+            return
         S.st['bars'] += 1
-
-    # 推进 TD 状态（区间外只推进、不交易）
-    newsigs = []
-    for u in SYMBOLS:
-        try:
-            bar = _cur_bar(C, u)
-        except BaseException:
-            bar = None
-        if not bar:
-            continue
-        t = _t14(bar)
-        S.spot_u[u] = _f(bar['c'])
-        if t == S.last_t.get(u):
-            continue
-        S.last_t[u] = t
-        q = _feed_bar(u, t, _f(bar['o']), _f(bar['h']), _f(bar['l']),
-                      _f(bar['c']), emit=bool(inr))
-        if q:
-            newsigs.extend([(u, p, kind, t) for (p, kind) in q])
-
-    if inr:
         cur = _ymd_now() * 10000 + _hhmm_now()
         if not S.st['first_bar'] or cur < S.st['first_bar']:
             S.st['first_bar'] = cur
         if cur > S.st['last_bar']:
             S.st['last_bar'] = cur
 
-    if not inr:
-        # 过了 BT_END 或还没到 BT_START：只推进状态
-        if is_bt and not _BT['closed'] and _BT['ymd'] >= int(BT_END) \
-                and _BT['hm'] >= BT_EOD_HM and _BT['ymd'] >= int(BT_START):
-            _BT['closed'] = 1
-            if S.day and S.day != S.day_reported:
-                _day_summary(C, S.day)
-            _final_summary(C)
-        return
+    # ---- 日切 ----
+    d = _ymd_now()
+    if S.day == 0:
+        S.day = d
+    elif d != S.day:
+        _day_summary(C, S.day)
+        S.day = d
+
+    # 推进 TD 状态并取本轮信号（区间内 / 实盘）
+    newsigs = _feed_symbols(C, emit=True)
 
     # ---- 出场（先平后开）----
     try:

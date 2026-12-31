@@ -365,6 +365,7 @@ def test_static_chain():
     ok(m.FIXED_MONTH == '202703', 'K fixed month in-sale', m.FIXED_MONTH)
     eq(m.BT_START, 20260723, 'K bt start = 202703 1m start')
     eq(m.BT_END, 20261225, 'K bt end = panel end')
+    eq(m.BT_EOD_HM, 1459, 'K bt eod hm = v1_4 (1459)')
     ok(m._month_now(_C0(), '159915.SZ') == '202703', 'K month_now fixed -> 202703')
 
 
@@ -411,6 +412,7 @@ def main():
     test_signal()
     test_exit()
     test_self_match()
+    test_bt_time_range()
     test_e2e()
     print('PASS %d  FAIL %d' % (PASS[0], len(FAIL)))
     if FAIL:
@@ -479,6 +481,91 @@ def _day_ts(day):
         mins = 13 * 60 + i
         out.append('%08d%04d00' % (day, (mins // 60) * 100 + mins % 60))
     return out
+
+
+def test_bt_time_range():
+    """L 时间范围口径（v1_4 两处）：区间外提前 return + BT_EOD_HM=1459"""
+    import tempfile
+    tmp = tempfile.mkdtemp()
+    ts = _day_ts(20261102)[:30]
+    etf = [[t, 3.0, 3.005, 2.995, 3.0] for t in ts]
+
+    # --- L1 区间外（< BT_START）：只推状态，不计 bars、不出日终、不终局、不下单 ---
+    fresh()
+    m.LOG_DIR = tmp
+    m._BT['on'] = False
+    m._BT['ymd'] = 0
+    m._BT['hm'] = 0
+    m._BT['closed'] = 0
+    _ols, _ole = m.BT_START, m.BT_END
+    m.BT_START = 20270201
+    m.BT_END = 20270228
+    C = FC()
+    C.bar_ts = ts
+    C.bars['159915.SZ'] = etf
+    m.init(C)
+    for i in range(len(ts)):
+        C.barpos = i
+        m.handlebar(C)
+    eq(m.S.st['bars'], 0, 'L1 out-of-range bars = 0')
+    eq(m.S.st['days'], 0, 'L1 out-of-range days = 0')
+    eq(m.S.st['open'], 0, 'L1 out-of-range no trades')
+    eq(len(m.S.lots), 0, 'L1 out-of-range no lots')
+    eq(m._BT['closed'], 0, 'L1 out-of-range not closed')
+    eq(m.S.last_t.get('159915.SZ'), ts[-1], 'L1 out-of-range state advanced')
+    ok(m.S.spot_u.get('159915.SZ') == 3.0, 'L1 out-of-range spot updated',
+       m.S.spot_u.get('159915.SZ'))
+    m.BT_START, m.BT_END = _ols, _ole
+
+    # --- L2 区间内（同一数据）：计 bars、进日终 ---
+    fresh()
+    m.LOG_DIR = tmp
+    m._BT['on'] = False
+    m._BT['ymd'] = 0
+    m._BT['hm'] = 0
+    m._BT['closed'] = 0
+    C2 = FC()
+    C2.bar_ts = ts
+    C2.bars['159915.SZ'] = etf
+    m.init(C2)
+    for i in range(len(ts)):
+        C2.barpos = i
+        m.handlebar(C2)
+    eq(m.S.st['bars'], len(ts), 'L2 in-range bars counted')
+
+    # --- L3 BT_EOD_HM=1459：14:58 bar 不终局，14:59 bar 终局 ---
+    ts1 = _day_ts(20261102)
+    etf1 = [[t, 3.0, 3.005, 2.995, 3.0] for t in ts1]
+    idx548 = None
+    for i, t in enumerate(ts1):
+        if t.startswith('202611021458'):
+            idx548 = i
+    ok(idx548 is not None, 'L3 found 14:58 bar', idx548)
+    fresh()
+    m.LOG_DIR = tmp
+    m._BT['on'] = False
+    m._BT['ymd'] = 0
+    m._BT['hm'] = 0
+    m._BT['closed'] = 0
+    _ols, _ole = m.BT_START, m.BT_END
+    m.BT_START = 20261102
+    m.BT_END = 20261102
+    C3 = FC()
+    C3.bar_ts = ts1
+    C3.bars['159915.SZ'] = etf1
+    m.init(C3)
+    for i in range(idx548 + 1):
+        C3.barpos = i
+        m.handlebar(C3)
+    eq(m._BT['hm'], 1458, 'L3 hm at 14:58 bar')
+    eq(m._BT['closed'], 0, 'L3 not closed at 14:58')
+    C3.barpos = idx548 + 1
+    m.handlebar(C3)
+    eq(m._BT['hm'], 1459, 'L3 hm at 14:59 bar')
+    eq(m._BT['closed'], 1, 'L3 closed at 14:59 (BT_EOD_HM)')
+    m.BT_START, m.BT_END = _ols, _ole
+
+
 
 
 def test_e2e():
