@@ -31,10 +31,17 @@ QMT 跑法:
     （代码里 BT_START / BT_END 也要一致；BT_END 不许超过本地 1m 数据末日）
   * 每次运行写一个日志 last_v32_<BUILD>_<时间>.log（目录可用 LOG_DIR 改）
   * 本脚本只做回测验证；实盘受 LIVE_CONFIRM 二道锁（默认 0 = 不下单）
+
+撮合（SELF_MATCH，2026-12-31 拍板方案 B = 脚本内自撮合）：
+  * 已到期合约（202612）QMT 取不到「合约乘数和最小变动价位」-> passorder 被
+    QMT 撮合层跳过（日志 `SZO900074xx获取合约乘数和最小变动价位失败,跳过`），
+    券商撮合不可用。回测改由脚本自己成交：不调 passorder，按当前 1m 收盘价
+    （= 策略取价 px，与云端基线同口径）直接记账（现金/持仓/额度全在脚本内）。
+  * 只在回测（_BT['on']）生效；实盘路径不变（仍走 passorder + LIVE_CONFIRM）。
 """
 
 # ====================== 0. 运行开关 ======================
-BUILD = '20261231-1600'
+BUILD = '20261231-1700'
 VERSION_LABEL = 'last_v32'
 STRAT_TAG = 'LV32'
 
@@ -43,6 +50,8 @@ LIVE_CONFIRM = 0     # 实盘第二道锁：默认 0 -> 实盘只记意图不下
 LOG_DIR = ''         # 日志目录（空 = 默认用户目录/qmt_export 或当前目录）
 USE_ACCOUNT_GATE = 0  # 1 = 额外用 get_trade_detail_data 的可用资金做资金门
                       #     （默认 0：只按脚本内现金账本，与云端复现口径一致）
+SELF_MATCH = 1       # 1 = 回测不调 passorder、脚本内自撮合（按 px 直接成交记账）
+                     # 0 = 调 QMT passorder 走券商撮合（已到期合约会被 QMT 跳过）
 LOG_LEVEL = 1        # 1 = 每键每天一行（降噪）；0 = 只看 force
 
 # ====================== 1. 策略参数（LAST V3.2） ======================
@@ -111,6 +120,7 @@ def _reset_state():
     S.acct = ''
     S.acct_type = ACCOUNT_TYPE
     S.blocked = 0
+    S.sm_logged = 0
     S.cash = INIT_CASH
     S.lots = []            # 每一张一笔: dict(bucket,right,code,k,avg,qty,mult,tp,exp,undl,period,...)
     S.td = {}              # (undl, period) -> 增量 TD 状态
@@ -853,7 +863,15 @@ def _close_lot(lot, px, reason, fee=True):
 # ====================== 9. 交易层 ======================
 def _passorder(C, op, code, lots, px, remark):
     """统一 passorder 出口（8 参数简版：opType, orderType, accountID, orderCode,
-    prType, price, volume, C）；实盘受 LIVE_CONFIRM 二道锁"""
+    prType, price, volume, C）；实盘受 LIVE_CONFIRM 二道锁
+
+    SELF_MATCH=1 且回测 -> 脚本内自撮合：不调 passorder，直接按 px 成交（返回 1）"""
+    if _BT['on'] and _i(_g('SELF_MATCH', SELF_MATCH)):
+        if not S.sm_logged:
+            S.sm_logged = 1
+            _log('FILL', '脚本内自撮合（回测不调 passorder）：按当前 1m 收盘价 px 直接成交'
+                        '并脚本内记账', force=True)
+        return 1
     if not _BT['on'] and not _i(_g('LIVE_CONFIRM', LIVE_CONFIRM)):
         _log('ORDER', '实盘未确认（LIVE_CONFIRM=0）-> 只记意图 %s %s x%d @%.4f' % (
             op, code, lots, px), key='LC' + code, force=True)
@@ -1170,6 +1188,11 @@ def init(C):
     _log('INIT', '到期月 %s (%s) | 回测区间 %d ~ %d | 预热 %d 根 | 结清 HHMM>=%d' % (
         FIXED_MONTH if MONTH_MODE != 'auto' else 'auto',
         MONTH_MODE, BT_START, BT_END, WARMUP_BARS, EXPIRE_SETTLE_HM), force=True)
+    _log('INIT', '撮合 = %s' % (
+        '脚本内自撮合（SELF_MATCH=1，回测不调 passorder，按 1m 收盘价成交）'
+        if (_BT['on'] and _i(_g('SELF_MATCH', SELF_MATCH)))
+        else 'QMT passorder（券商撮合，SELF_MATCH=%r）' % (_g('SELF_MATCH', SELF_MATCH),)),
+        force=True)
     try:
         av = _avail(C)
         _log('INIT', '账号可用资金 %s（account=%r type=%r）' % (

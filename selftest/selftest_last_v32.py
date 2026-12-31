@@ -362,6 +362,38 @@ def test_static_chain():
     eq(len(ch2['C']) + len(ch2['P']), 0, 'I unknown month still empty')
 
 
+def test_self_match():
+    """J 脚本内自撮合（方案 B）：回测不调 passorder、实盘锁不变"""
+    fresh()
+    called = [0]
+
+    def _boom(*a, **k):
+        called[0] += 1
+        return None
+
+    setattr(m, 'passorder', _boom)
+    m.SELF_MATCH = 1
+    okp = m._passorder(None, 50, '10000001.SHO', 1, 0.05, 'open')
+    ok(okp == 1, 'J self-match backtest returns 1', okp)
+    eq(called[0], 0, 'J self-match does not call passorder')
+    eq(m.S.sm_logged, 1, 'J self-match logs once flag')
+    # 关掉自撮合 -> 改走 QMT passorder
+    m.SELF_MATCH = 0
+    okp = m._passorder(None, 50, '10000001.SHO', 1, 0.05, 'open')
+    ok(okp == 1 and called[0] == 1, 'J SELF_MATCH=0 falls back to passorder', called[0])
+    # 实盘形态：自撮合不生效（仍受 LIVE_CONFIRM 锁）
+    m.SELF_MATCH = 1
+    m.LIVE_CONFIRM = 0
+    m._BT['on'] = False
+    okp = m._passorder(None, 50, '10000001.SHO', 1, 0.05, 'open')
+    eq(okp, 0, 'J live still gated by LIVE_CONFIRM')
+    eq(called[0], 1, 'J live gate returns before passorder')
+    # 复原
+    m.SELF_MATCH = 1
+    fresh()
+    _stub_passorder()
+
+
 def main():
     _stub_passorder()
     test_static_chain()
@@ -372,6 +404,7 @@ def main():
     test_close_lot()
     test_signal()
     test_exit()
+    test_self_match()
     test_e2e()
     print('PASS %d  FAIL %d' % (PASS[0], len(FAIL)))
     if FAIL:

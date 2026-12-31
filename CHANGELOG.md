@@ -3,6 +3,25 @@
 版本 = 文件名 `ashare_put_vX_Y.py` + 文件内 `BUILD`。改脚本不覆盖旧版：新版另存新文件，旧版移入
 `archive/`。以下变更依据各版本文件头注释与 `selftest/` 覆盖点整理（2026-11-22 首次入库时回溯补齐）。
 
+## last_v32 — 2026-12-31（BUILD=20261231-1700）回测改脚本内自撮合（SELF_MATCH）
+
+动因：静表把 202612 链补回来之后，下单仍被 QMT 撮合层拒——每次 `passorder` 都打
+`SZO900074xx获取合约乘数和最小变动价位失败,跳过`（已到期合约的合约信息取不到），
+QMT 侧不成交；脚本自己的账本却已记 OPEN（`_passorder` 无异常返回 1）⇒ 券商撮合不可用。
+拍板走 **B = 脚本内自撮合**（否决 A 补合约信息）。
+
+改动（只改回测成交出口，策略规则/选档/TP/到期结清/参数一律未动）：
+
+- 新增开关 `SELF_MATCH = 1`（默认开）：`_passorder` 在 `_BT['on']` 且 SELF_MATCH=1 时
+  **不调 `passorder`**，直接按传入的 px（= 当前 1m 收盘价，与云端基线同口径）成交并
+  返回 1，现金/持仓/额度全走脚本内账本；首次成交打一行
+  `[LV32][FILL] 脚本内自撮合（回测不调 passorder）…`。
+- 实盘路径一行未动（非回测不受 SELF_MATCH 影响，仍走 `LIVE_CONFIRM` 二道锁 + passorder）。
+- INIT 新增 `撮合 = …` 一行，回测/实盘装载时可直接核对生效的是哪种撮合。
+- `selftest/selftest_last_v32.py` +6 项（J 组：自撮合返 1 且不调 passorder / SELF_MATCH=0
+  回落 passorder / 实盘仍被 LIVE_CONFIRM 拦）→ 57 项全过。
+- 交付件 `deliver/last_v32.py` 重新生成（GBK+CRLF，首行 `# -*- coding: gbk -*-`）。
+
 ## last_v32 — 2026-12-31（BUILD=20261231-1600）已到期月份静态合约表 fallback
 
 动因：202612 于 12-23 到期后从 QMT 合约清单下架，回测报 `CHAIN FAIL 空链 159915.SZ 202612`、
