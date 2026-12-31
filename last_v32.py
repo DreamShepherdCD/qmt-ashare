@@ -37,8 +37,18 @@
 
 QMT 跑法:
   * 「模型研究」新建 Python 策略 → 粘贴 deliver/last_v32.py（GBK）→ 主图
-    159915.SZ、周期 1m → 右侧「回测参数」时间范围 = 2026-07-23 ~ 2026-12-31
+    159915.SZ、周期 1m → 右侧「回测参数」时间范围 = 2026-07-23 ~ 2026-12-31 00:00
     （代码里 BT_START / BT_END 也要一致；BT_END 不许超过本地 1m 数据末日）
+
+面板结束时间 00:00 的语义（2027-01-01 实测确认，务必照此对齐）:
+  * 面板的时间选择器是「日期 00:00」：结束日 00:00 = 回测时钟停在当天零点
+    -> 结束日当天不产生任何 bar，最后一根 bar 是「结束日之前的最后一个交易日」
+  * 所以 BT_END 必须写「最后一个真正有 bar 的交易日」，对照表：
+        面板结束 2026-12-31 00:00  -> 末根 bar 2026-12-30  -> BT_END = 20261230
+        面板结束 2026-12-25 00:00  -> 末根 bar 2026-12-24  -> BT_END = 20261224
+        面板结束 2027-01-01 00:00  -> 末根 bar 2026-12-31  -> BT_END = 20261231
+  * 写错（把 BT_END 写成面板结束日）的后果：ymd>=BT_END 且 hm>=1459 永不成立、
+    is_last_bar() 也不触发 -> 日志跑完停在最后一根 bar、没有终局 [SUM]
   * 每次运行写一个日志 last_v32_<BUILD>_<时间>.log（目录可用 LOG_DIR 改）
   * 本脚本只做回测验证；实盘受 LIVE_CONFIRM 二道锁（默认 0 = 不下单）
 
@@ -50,7 +60,7 @@ QMT 跑法:
 """
 
 # ====================== 0. 运行开关 ======================
-BUILD = '20261231-2300'
+BUILD = '20270101-0010'
 VERSION_LABEL = 'last_v32'
 STRAT_TAG = 'LV32'
 
@@ -100,7 +110,7 @@ MAX_ENTRY_DTE = 135
 QUARTER_MONTHS = (3, 6, 9, 12)
 
 BT_START = 20260723   # = 202703 期权 1m 数据起点
-BT_END = 20261225     # = 回测面板结束日（与面板一致；本地数据末日 20261231）
+BT_END = 20261230     # = 最后一个有 bar 的交易日；面板结束时间设为次日 00:00（见文件头对照表）
 BT_EOD_HM = 1459      # 1459 = v1_4 口径：终局在 14:59 bar 触发（不等 15:00 bar）
 
 WARMUP_BARS = 20000    # 首次 handlebar 回放的历史 1m 根基数（给 TD/EMA 预热）
@@ -1126,6 +1136,18 @@ def _bt_sync(C):
             _BT['hm'] = int(t[8:12])
 
 
+def _next_ymd(y):
+    """YYYYMMDD + 1 天（仅用于把 BT_END 换算成面板结束时间提示）"""
+    try:
+        import datetime as _dt
+        y = int(y)
+        d = _dt.date(y // 10000, (y // 100) % 100, y % 100)
+        d = d + _dt.timedelta(days=1)
+        return d.year * 10000 + d.month * 100 + d.day
+    except BaseException:
+        return int(y) + 1
+
+
 def _bt_in_range():
     if not _BT['on']:
         return True
@@ -1197,6 +1219,9 @@ def init(C):
     _log('INIT', '到期月 %s (%s) | 回测区间 %d ~ %d | 预热 %d 根 | 结清 HHMM>=%d' % (
         FIXED_MONTH if MONTH_MODE != 'auto' else 'auto',
         MONTH_MODE, BT_START, BT_END, WARMUP_BARS, EXPIRE_SETTLE_HM), force=True)
+    _log('INIT', '面板「回测参数」结束时间请设为 %08d 00:00（结束日 00:00 不含当日 bar，'
+                 '末根 bar = %08d 14:59，终局 [SUM] 在此触发）' % (
+        _next_ymd(int(BT_END)), int(BT_END)), force=True)
     _log('INIT', '撮合 = %s' % (
         '脚本内自撮合（SELF_MATCH=1，回测不调 passorder，按 1m 收盘价成交）'
         if (_BT['on'] and _i(_g('SELF_MATCH', SELF_MATCH)))

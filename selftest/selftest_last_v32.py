@@ -364,7 +364,7 @@ def test_static_chain():
     ok(m.MONTH_MODE == 'fixed', 'K month mode fixed', m.MONTH_MODE)
     ok(m.FIXED_MONTH == '202703', 'K fixed month in-sale', m.FIXED_MONTH)
     eq(m.BT_START, 20260723, 'K bt start = 202703 1m start')
-    eq(m.BT_END, 20261225, 'K bt end = panel end')
+    eq(m.BT_END, 20261230, 'K bt end = last bar trading day')
     eq(m.BT_EOD_HM, 1459, 'K bt eod hm = v1_4 (1459)')
     ok(m._month_now(_C0(), '159915.SZ') == '202703', 'K month_now fixed -> 202703')
 
