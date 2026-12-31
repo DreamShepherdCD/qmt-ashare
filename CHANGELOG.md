@@ -3,6 +3,27 @@
 版本 = 文件名 `ashare_put_vX_Y.py` + 文件内 `BUILD`。改脚本不覆盖旧版：新版另存新文件，旧版移入
 `archive/`。以下变更依据各版本文件头注释与 `selftest/` 覆盖点整理（2026-11-22 首次入库时回溯补齐）。
 
+## last_v32 — 2026-12-31（BUILD=20261231-1600）已到期月份静态合约表 fallback
+
+动因：202612 于 12-23 到期后从 QMT 合约清单下架，回测报 `CHAIN FAIL 空链 159915.SZ 202612`、
+0 开仓。探针 A（`probes/probe_expired_v1.gbk.py`）实测结论：
+
+- `get_option_list`（202612，C/P × isavailable T/F）= 0；`get_option_detail_data(code)` = EMPTY
+  ⇒ **元数据侧没有任何 API 可用**（在售 202701 才能拿到）。
+- 但 `get_market_data_ex('1m', [完整带后缀 code])` **仍可读**：`90008459.SZO` n=9158，
+  20261102→20261223，到期日 241 根、到期后 0 根 ⇒ **绕过 list 直传 code 即可**，
+  带后缀必需（裸 `90008459` n=0）、时间边界可省。
+
+改动（只有已到期月份走新分支，在售月份路径一行未动）：
+
+- 新增 `STATIC_CHAINS`（`('159915.SZ','202612')` → 39C+39P，code/right/strike 取自
+  QMT 导出 `contracts_all.csv`，`expire=20261223`）。
+- `_chain()`：`get_option_list` 返回空时回落 `_static_chain()`，命中打
+  `[LV32][CHAIN] STATIC 159915.SZ 202612 n=39/39`，未命中（无表月份）仍 `FAIL 空链` fail-closed。
+- K 线侧无需改动（`_bars_multi` 本就直传 code）。
+- `selftest/selftest_last_v32.py` +8 项（I 组）→ 51 项全过。
+- 静态表只覆盖 159915 202612（当前基线月）；其他标的/月份需按同法从 `contracts_all.csv` 补。
+
 ## last_v32 — 2026-12-31（BUILD=20261231-1400）LAST V3.2 买方跨周期策略（新策略线）
 
 来源 = Grok Chat 交接的 LAST V3.2 规格 + 云端本地复现脚本

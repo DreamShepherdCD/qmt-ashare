@@ -334,8 +334,37 @@ def test_exit():
     eq(m.S.st['realized'], (0.30 - 0.05) * 10000 - 2.0, 'G expiry pnl intrinsic')
 
 
+def test_static_chain():
+    """已到期月份 fallback：get_option_list 空 -> 静态合约表出链（78 个）"""
+    fresh()
+    m.S.chain_cache = {}
+    m.S.month_cache = {}
+
+    class _C0(object):
+        def get_option_list(self, undl, month, right, flag):
+            return []
+
+        def get_option_detail_data(self, code):
+            return None
+
+    ch = m._chain(_C0(), '159915.SZ', '202612')
+    eq(len(ch['C']), 39, 'I static C count')
+    eq(len(ch['P']), 39, 'I static P count')
+    d = ch['C'][0][1]
+    ok(str(d['InstrumentID']).endswith('.SZO'), 'I static code suffix', d['InstrumentID'])
+    ok(float(d['OptExercisePrice']) > 0, 'I static strike > 0', d['OptExercisePrice'])
+    eq(int(d['ExpireDate']), 20261223, 'I static expire')
+    ok(d['OptType'] == 'C', 'I static OptType', d['OptType'])
+    ks = sorted(float(x[1]['OptExercisePrice']) for x in ch['P'])
+    ok(ks == sorted(ks) and len(set(ks)) == 39, 'I static strikes distinct')
+    # 无静态表的月份仍 fail-closed 返回空链
+    ch2 = m._chain(_C0(), '159915.SZ', '209912')
+    eq(len(ch2['C']) + len(ch2['P']), 0, 'I unknown month still empty')
+
+
 def main():
     _stub_passorder()
+    test_static_chain()
     test_td()
     test_buckets()
     test_pick()

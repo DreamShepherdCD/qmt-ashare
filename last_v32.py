@@ -21,6 +21,8 @@
   P7  到期：到期日 15:00 按 ETF 收盘价内在价值结清（202612 → 2026-12-23）
   P8  资金：初始 50 万；买开手续费 0、卖出 2 元/张；乘数 10000；不设止损
   P9  到期月：MONTH_MODE='fixed' → FIXED_MONTH（默认 202612，与云端基线一致）
+  P9b 已到期月份：get_option_list / get_option_detail_data 均返回空（2026-12-31 实测），
+      改由 STATIC_CHAINS 静态合约表提供链（code/strike/expire），K 线直传带后缀 code 仍可读
               或 'auto'（季月里 DTE 最接近 TARGET_DTE 的那个）
 
 QMT 跑法:
@@ -32,7 +34,7 @@ QMT 跑法:
 """
 
 # ====================== 0. 运行开关 ======================
-BUILD = '20261231-1400'
+BUILD = '20261231-1600'
 VERSION_LABEL = 'last_v32'
 STRAT_TAG = 'LV32'
 
@@ -434,6 +436,50 @@ def _t14(bar):
     return str(bar.get('t') or '')[:14]
 
 
+# 已到期月份静态合约表（fallback）
+#   来源 = QMT 导出 contracts_all.csv（run_20261223_203035_p2multi）的 159915.SZ 202612 全部 78 个合约
+#   实测（2026-12-31 探针 probes/probe_expired_v1.py）：合约下架后
+#     get_option_list(202612) -> 空；get_option_detail_data(code) -> 空
+#     但 get_market_data_ex(['1m'], [完整带后缀 code]) 仍可读（90008459.SZO：9158 根，
+#     末尾 20261223 15:00，到期日 241 根）—— 无后缀代码取不到（必须 .SZO/.SHO）
+#   => 下架月份由本表提供 code/right/strike/expire，K 线仍由 get_market_data_ex 直取。
+STATIC_CHAINS = {
+    ('159915.SZ', '202612'): {
+        'expire': 20261223,
+        'C': [
+        ('90008643.SZO', 2), ('90008549.SZO', 2.05), ('90008533.SZO', 2.1),
+        ('90008517.SZO', 2.15), ('90008497.SZO', 2.2), ('90008459.SZO', 2.25),
+        ('90008460.SZO', 2.3), ('90008347.SZO', 2.35), ('90008319.SZO', 2.4),
+        ('90008320.SZO', 2.45), ('90008291.SZO', 2.5), ('90008283.SZO', 2.55),
+        ('90008239.SZO', 2.6), ('90008240.SZO', 2.65), ('90008219.SZO', 2.7),
+        ('90008195.SZO', 2.75), ('90008179.SZO', 2.8), ('90008167.SZO', 2.85),
+        ('90008139.SZO', 2.9), ('90007933.SZO', 2.95), ('90007917.SZO', 3),
+        ('90007815.SZO', 3.1), ('90007485.SZO', 3.2), ('90007481.SZO', 3.3),
+        ('90007411.SZO', 3.4), ('90007412.SZO', 3.5), ('90007413.SZO', 3.6),
+        ('90007414.SZO', 3.7), ('90007415.SZO', 3.8), ('90007416.SZO', 3.9),
+        ('90007417.SZO', 4), ('90007418.SZO', 4.1), ('90007419.SZO', 4.2),
+        ('90007505.SZO', 4.3), ('90007529.SZO', 4.4), ('90007545.SZO', 4.5),
+        ('90007649.SZO', 4.6), ('90007659.SZO', 4.7), ('90007675.SZO', 4.8),
+        ],
+        'P': [
+        ('90008644.SZO', 2), ('90008550.SZO', 2.05), ('90008534.SZO', 2.1),
+        ('90008518.SZO', 2.15), ('90008498.SZO', 2.2), ('90008461.SZO', 2.25),
+        ('90008462.SZO', 2.3), ('90008348.SZO', 2.35), ('90008321.SZO', 2.4),
+        ('90008322.SZO', 2.45), ('90008292.SZO', 2.5), ('90008284.SZO', 2.55),
+        ('90008241.SZO', 2.6), ('90008242.SZO', 2.65), ('90008220.SZO', 2.7),
+        ('90008196.SZO', 2.75), ('90008180.SZO', 2.8), ('90008168.SZO', 2.85),
+        ('90008140.SZO', 2.9), ('90007934.SZO', 2.95), ('90007918.SZO', 3),
+        ('90007816.SZO', 3.1), ('90007486.SZO', 3.2), ('90007482.SZO', 3.3),
+        ('90007420.SZO', 3.4), ('90007421.SZO', 3.5), ('90007422.SZO', 3.6),
+        ('90007423.SZO', 3.7), ('90007424.SZO', 3.8), ('90007425.SZO', 3.9),
+        ('90007426.SZO', 4), ('90007427.SZO', 4.1), ('90007428.SZO', 4.2),
+        ('90007506.SZO', 4.3), ('90007530.SZO', 4.4), ('90007546.SZO', 4.5),
+        ('90007650.SZO', 4.6), ('90007660.SZO', 4.7), ('90007676.SZO', 4.8),
+        ],
+    },
+}
+
+
 # ====================== 6. 合约 / 选档 ======================
 def _opt_right(d):
     t = str(d.get('OptType') or '').strip().upper()
@@ -447,6 +493,23 @@ def _opt_right(d):
     if code.endswith('P') or '-P' in code:
         return 'P'
     return ''
+
+
+def _static_chain(undl, month):
+    """已到期月份 fallback：get_option_list / get_option_detail_data 对下架合约都返回空，
+    但 get_market_data_ex 直传完整 code 仍可读 1m（2026-12-31 探针实证）。
+    静态表提供 code/right/strike/expire，K 线照常由 _bars_multi 取。"""
+    e = STATIC_CHAINS.get((undl, month))
+    if not e:
+        return None
+    out = {'C': [], 'P': []}
+    exp = int(e['expire'])
+    for side in ('C', 'P'):
+        for code, k in e[side]:
+            d = {'InstrumentID': code, 'OptType': side,
+                 'OptExercisePrice': k, 'ExpireDate': exp}
+            out[side].append((code, d))
+    return out
 
 
 def _chain(C, undl, month):
@@ -467,8 +530,15 @@ def _chain(C, undl, month):
     sc = set([str(x) for x in lc])
     empty = {'C': [], 'P': []}
     if not sp and not sc:
-        _log('CHAIN', 'FAIL 空链 %s %s（get_option_list 无返回：换月错 / 本地无数据 / 当月已下架）' % (
-            undl, month), key='CE' + undl + month, force=True)
+        st = _static_chain(undl, month)
+        if st is not None:
+            _log('CHAIN', 'STATIC %s %s n=%d/%d（get_option_list 空 -> 静态合约表 fallback）' % (
+                undl, month, len(st['C']), len(st['P'])),
+                key='CS' + undl + month, force=True)
+            S.chain_cache[key] = st
+            return st
+        _log('CHAIN', 'FAIL 空链 %s %s（get_option_list 无返回：换月错 / 本地无数据 / 当月已下架，'
+                      '且静态合约表无此月份）' % (undl, month), key='CE' + undl + month, force=True)
         S.chain_cache[key] = empty
         return empty
     if sp == sc:
