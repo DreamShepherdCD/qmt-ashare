@@ -1,7 +1,28 @@
-# CHANGELOG — qmt（A 股 ETF 期权卖方策略）
+# CHANGELOG — qmt（A 股 ETF 期权策略：卖方 v5_x 线 + LAST V3.2 买方线）
 
 版本 = 文件名 `ashare_put_vX_Y.py` + 文件内 `BUILD`。改脚本不覆盖旧版：新版另存新文件，旧版移入
 `archive/`。以下变更依据各版本文件头注释与 `selftest/` 覆盖点整理（2026-11-22 首次入库时回溯补齐）。
+
+## last_v32 — 2026-12-31（BUILD=20261231-1400）LAST V3.2 买方跨周期策略（新策略线）
+
+来源 = Grok Chat 交接的 LAST V3.2 规格 + 云端本地复现脚本
+`scripts/v32_159915_backtest_end1223.py`（159915 ROI 197.27% / 588000 63.03%）。
+新文件 `last_v32.py`（不动 ashare_put_v5_5.py，也不动 feat/buy-cp-v1_4 那套）；
+交付件 `deliver/last_v32.py`（GBK+CRLF）。
+
+- 规则：近仓 near=1/2/3/5m、远仓 far=8/13/21/34m（1m 合成桶）；信号
+  B=Low9 且 close<EMA144×0.990 / S=(High9 或 Sell CD13) 且 close>EMA144×1.005；
+  选档按百分比虚值 near 3% / far 10%（取更远档，越界夹端点）；止盈 near +20% / far +400%；
+  每桶独立 100 张（near_call/near_put/far_call/far_put）；到期日 15:00 按 ETF 收盘价
+  内在价值结清；初始 50 万；买开 0 / 卖出 2 元/张；乘数 10000；不设止损。
+- 到期月：`MONTH_MODE='fixed'` 默认 202612（与云端 end1223 基线一致）；`'auto'` 可切季月 DTE≈90。
+- TD 口径：`SESSION_SPLIT=0`（默认，交接包原版：Setup 计数跨交易日延续）；
+  1 = 按交易日切分（生产口径）。
+- 实现：TD 计数为**增量状态机**（每根 1m bar 推进 8 个周期桶，O(1)/bar）；
+  首次 handlebar 用 `WARMUP_BARS=20000` 根历史 1m 回放预热（覆盖 159915 自 2026-01-05
+  起的全部 18557 根 ⇒ 与云端全量重算一致）。
+- 自测 `selftest/selftest_last_v32.py` 43 项全过（TD 等价 / 桶 / 选档 / EMA / 账本 /
+  信号 / 止盈到期 / 端到端假 QMT 环境）。
 
 ## v5_5 — 2026-11-22（BUILD=20261122-1625）机制审查 + 三处口径修复（M1/M2/M3）
 
